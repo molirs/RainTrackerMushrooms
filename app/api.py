@@ -178,3 +178,17 @@ def station_series(station_id: str, days: int = MAX_WINDOW_DAYS, to: date | None
 def meta() -> dict:
     return {"provinces": list(PROVINCES.values()), "max_window_days": MAX_WINDOW_DAYS,
             "today": date.today().isoformat()}
+
+
+def forest_layers() -> list[dict]:
+    """Servicios WMS de tipos de bosque y si responden ahora mismo."""
+    from app import forest
+    return forest.layers()
+
+
+def forest_info(lat: float, lon: float, layer: str | None = None) -> dict:
+    """Tipo de bosque en un punto (la primera capa disponible si no se indica)."""
+    from app import forest
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ApiError(400, "Coordenadas fuera de rango")
+    return forest.info(lat, lon, layer)

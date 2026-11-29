@@ -2,7 +2,7 @@
 
 const WINDOW_DAYS = 31;  // = MAX_WINDOW_DAYS de app/main.py
 
-// ---- Escala de color (CLAUDE.md: 0 mm gris -> azules -> morado para >100 mm) ----------------
+// ---- Escala de color (CLAUDE.md: 0 mm gris -> azules -> morado 100–150 mm -> rojo >150 mm) ---
 const BINS = [
   { max: 0.05, color: "#b9bfc4", label: "0" },
   { max: 5, color: "#c6dbef", label: "0–5" },
@@ -12,7 +12,8 @@ const BINS = [
   { max: 50, color: "#2171b5", label: "35–50" },
   { max: 75, color: "#08519c", label: "50–75" },
   { max: 100, color: "#08306b", label: "75–100" },
-  { max: Infinity, color: "#7b1fa2", label: "> 100" },
+  { max: 150, color: "#7b1fa2", label: "100–150" },
+  { max: Infinity, color: "#d32f2f", label: "> 150" },
 ];
 const NO_DATA = "#9aa19d";
 const colorFor = (mm) => (mm == null ? NO_DATA : BINS.find((b) => mm < b.max).color);
@@ -27,6 +28,7 @@ const state = {
   mode: "acc", range: "last", days: 7, from: null, to: null, dayIdx: 0,
   provinces: new Set(), sources: new Set(), altMin: null, altMax: null,
   threshold: 0, showGrid: true, playing: null,
+  forestOn: false, forestId: null, forestOpacity: 0.6,
 };
 const data = { dates: [], series: {}, partial: {}, filled: {}, stations: [], byId: {}, sources: [] };
 const layers = {}; // station_id -> capa Leaflet
@@ -37,6 +39,7 @@ const map = L.map("map", { preferCanvas: true, zoomControl: true, zoomSnap: 0.25
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 17, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
+map.createPane("forest").style.zIndex = 250;  // encima del mapa base, debajo de la lluvia
 map.createPane("grid").style.zIndex = 350;
 const renderer = L.canvas({ padding: 0.3 });
 
@@ -126,6 +129,7 @@ function buildLayers() {
       layer = L.rectangle(
         [[st.lat - GRID_HALF, st.lon - GRID_HALF], [st.lat + GRID_HALF, st.lon + GRID_HALF]],
         { pane: "grid", renderer, stroke: false, fillOpacity: 0.3 });
+      layer.on("click", (e) => { L.DomEvent.stopPropagation(e); forestPopup(e.latlng); });  // la rejilla tapa casi todo el mapa
     } else {
       layer = L.circleMarker([st.lat, st.lon], { renderer, radius: 6, weight: 1.5, color: "#fff", fillOpacity: 0.95 });
       layer.on("click", () => openDetail(st.id));
@@ -165,6 +169,7 @@ function render() {
   ranking.sort((a, b) => a.mm - b.mm).forEach(({ st }) => layers[st.id].bringToFront());
   renderRanking(ranking.reverse().slice(0, 12));
   renderPeriodLabel(win);
+  if (!$("#detail").hidden) renderDetail();
 }
 
 function renderRanking(rows) {
@@ -257,6 +262,19 @@ function buildControls(meta) {
   });
   $("#show-grid").addEventListener("change", (e) => { state.showGrid = e.target.checked; render(); });
 
+  // Tipos de bosque
+  $("#forest-on").addEventListener("change", (e) => setForest(e.target.checked));
+  $("#forest-layer").addEventListener("change", (e) => {
+    state.forestId = e.target.value;
+    updateForestLayer();
+    if (!$("#detail").hidden) loadDetailForest(detail.seq);
+  });
+  $("#forest-opacity").addEventListener("input", (e) => {
+    state.forestOpacity = +e.target.value;
+    forestLayer?.setOpacity(state.forestOpacity);
+  });
+  map.on("click", (e) => forestPopup(e.latlng));
+
   $("#ranking").addEventListener("click", (e) => {
     const li = e.target.closest("li[data-id]"); if (!li) return;
     const st = data.byId[li.dataset.id];
@@ -296,6 +314,113 @@ function renderSourcesInfo() {
   dataAttribution = active.length ? "Datos: " + active.map((s) => esc(s.label)).join(", ") : "";
   map.attributionControl.addAttribution(dataAttribution);
   $("#credits").innerHTML = active.map((s) => `<li>${esc(s.attribution)}</li>`).join("");
+}
+
+// ---- Tipos de bosque (WMS oficiales; el backend dice cuál responde) ----------------------------
+let forestLayer = null;
+let forestLayers = null;  // se piden al activar la capa, no al cargar la página
+
+async function setForest(on) {
+  state.forestOn = on;
+  $("#forest-opts").hidden = !on;
+  if (on && !forestLayers) {
+    $("#forest-note").textContent = "Comprobando qué mapas de bosques responden…";
+    try { forestLayers = await getJSON("/api/forest/layers"); } catch { forestLayers = []; }
+    $("#forest-layer").innerHTML = forestLayers.map((f) =>
+      `<option value="${esc(f.id)}"${f.available ? "" : " disabled"}>${esc(f.label)}${f.available ? "" : " (no responde ahora)"}</option>`,
+    ).join("");
+    state.forestId = forestLayers.find((f) => f.available)?.id || null;
+    if (state.forestId) $("#forest-layer").value = state.forestId;
+  }
+  updateForestLayer();
+  if (!$("#detail").hidden) { if (on) loadDetailForest(detail.seq); else renderDetail(); }
+}
+
+// WMS que deja solo los bosques: cada píxel con un color de "match" se repinta con el color de su clase
+// y todo lo demás (cultivos, urbano, agua…) se vuelve transparente. Requiere CORS en las imágenes.
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const FilteredWMS = L.TileLayer.WMS.extend({
+  initialize(url, options) {
+    L.TileLayer.WMS.prototype.initialize.call(this, url, options);
+    this._lut = new Map();
+    for (const c of options.classes) {
+      const rgb = hexRgb(c.color);
+      for (const m of c.match) { const [r, g, b] = hexRgb(m); this._lut.set((r << 16) | (g << 8) | b, rgb); }
+    }
+  },
+  createTile(coords, done) {
+    const size = this.getTileSize();
+    const canvas = document.createElement("canvas");
+    canvas.width = size.x; canvas.height = size.y;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const g = canvas.getContext("2d", { willReadFrequently: true });
+      g.drawImage(img, 0, 0, size.x, size.y);
+      const im = g.getImageData(0, 0, size.x, size.y), px = im.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const to = px[i + 3] === 255 && this._lut.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]);
+        if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } else px[i + 3] = 0;
+      }
+      g.putImageData(im, 0, 0);
+      done(null, canvas);
+    };
+    img.onerror = (e) => done(e, canvas);
+    img.src = this.getTileUrl(coords);
+    return canvas;
+  },
+});
+
+function updateForestLayer() {
+  forestLayer?.remove();
+  forestLayer = null;
+  map.closePopup();
+  const key = $("#forest-key");
+  key.hidden = true;
+  if (!state.forestOn) return;
+  const cfg = forestLayers?.find((f) => f.id === state.forestId);
+  const note = $("#forest-note");
+  const best = forestLayers?.[0];
+  if (!cfg) {
+    note.textContent = "Ningún mapa de bosques responde ahora mismo. Prueba más tarde.";
+    note.classList.add("warn");
+    return;
+  }
+  const degraded = best && !best.available && best.id !== cfg.id;
+  note.textContent = degraded
+    ? `${best.label} (con especies) no responde ahora mismo; se muestra ${cfg.label}. ${cfg.detail}`
+    : cfg.detail;
+  note.classList.toggle("warn", degraded);
+  const opts = {
+    layers: cfg.layer, styles: "", format: "image/png", transparent: true, version: cfg.version,
+    pane: "forest", opacity: state.forestOpacity, attribution: cfg.attribution, maxZoom: 17,
+  };
+  forestLayer = (cfg.classes ? new FilteredWMS(cfg.url, { ...opts, classes: cfg.classes })
+    : L.tileLayer.wms(cfg.url, opts)).addTo(map);
+
+  // Leyenda simplificada encima de la de lluvia
+  key.innerHTML = `<div class="title">Bosques</div>` + (cfg.classes
+    ? cfg.classes.map((c) => `<div class="item" title="${esc(c.hint)}"><span class="sw" style="background:${c.color}"></span>${esc(c.label)}</div>`).join("")
+    : `<img alt="Leyenda del mapa de bosques" src="${esc(cfg.legend ||
+      `${cfg.url}?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=${cfg.version}&FORMAT=image/png&LAYER=${encodeURIComponent(cfg.layer)}`)}">`);
+  key.hidden = false;
+}
+
+function forestInfo(lat, lon) {
+  const layer = state.forestId ? `&layer=${encodeURIComponent(state.forestId)}` : "";
+  return getJSON(`/api/forest/info?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}${layer}`);
+}
+
+async function forestPopup(latlng) {
+  if (!state.forestOn || !forestLayer) return;
+  const popup = L.popup().setLatLng(latlng).setContent("🌲 Consultando…").openOn(map);
+  try {
+    const f = await forestInfo(latlng.lat, latlng.lng);
+    popup.setContent(`🌲 <b>${esc(f.label || "Aquí no hay bosque")}</b>` +
+      (f.hint ? `<br>${esc(f.hint)}` : "") + (f.source ? `<br><small>${esc(f.source)}</small>` : ""));
+  } catch {
+    popup.setContent("No se pudo consultar el mapa de bosques.");
+  }
 }
 
 async function reloadData() {
@@ -412,26 +537,78 @@ function stripes() {  // relleno rayado para los días completados con otra red
 }
 function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
+const detail = { id: null, d: null, forest: null, seq: 0 };
+const sourceLabel = (id) => data.sources.find((s) => s.id === id)?.label || id;
+
 async function openDetail(id) {
-  const st = data.byId[id];
-  const src = data.sources.find((s) => s.id === st.source);
+  const seq = ++detail.seq;
   const d = await getJSON(`/api/stations/${encodeURIComponent(id)}/series?days=${WINDOW_DAYS}`);
+  if (seq !== detail.seq) return;  // se abrió otra estación mientras tanto
+  Object.assign(detail, { id, d, forest: null });
+  $("#detail").hidden = false;
+  history.replaceState(null, "", `#estacion=${encodeURIComponent(id)}`);
+  renderDetail(true);
+  if (state.forestOn) loadDetailForest(seq);
+}
+
+async function loadDetailForest(seq) {
+  const st = data.byId[detail.id];
+  if (!st) return;
+  detail.forest = "loading";
+  renderDetail();
+  const f = await forestInfo(st.lat, st.lon).catch(() => null);
+  if (seq === detail.seq) { detail.forest = f; renderDetail(); }
+}
+
+// La cifra grande es la del MISMO periodo que el tooltip y el color del círculo (filtros del panel)
+function renderDetail(rebuild = false) {
+  const { d } = detail;
+  if (!d) return;
+  const [a, b] = windowIdx();
+  const from = data.dates[a], to = data.dates[b];
+  const inWin = (x) => x.date >= from && x.date <= to;
+  let sum = 0, any = false, partial = false;
+  for (const x of d.days.filter(inWin)) {
+    if (x.mm != null) { sum += x.mm; any = true; }
+    partial ||= x.partial;
+  }
+  const nDays = d.days.filter(inWin).length;
+  const period = from === to ? fmtDate(from) : `${fmtDate(from)} → ${fmtDate(to)} (${nDays} días)`;
   const total = d.days[d.days.length - 1].cum_mm;
-  const label = (id) => data.sources.find((s) => s.id === id)?.label || id;
+  const src = data.sources.find((s) => s.id === d.source);
   const also = d.also_in.length
-    ? `<div class="meta">También publicada por: ${[...new Set(d.also_in.map((x) => label(x.source)))].map(esc).join(", ")}</div>` : "";
+    ? `<div class="meta">También publicada por: ${[...new Set(d.also_in.map((x) => sourceLabel(x.source)))].map(esc).join(", ")}</div>` : "";
   const nFilled = d.days.filter((x) => x.filled_from).length;
   const filledNote = nFilled
     ? `<div class="meta">${nFilled} día(s) sin dato propio completados con otra red (barras rayadas)</div>` : "";
+  const f = detail.forest;
+  const forest = !state.forestOn || f == null ? ""
+    : f === "loading" ? `<div class="meta forest">🌲 Consultando tipo de bosque…</div>`
+    : `<div class="forest">🌲 ${esc(f.label || "Sin bosque junto a la estación")}` +
+      ` <span class="meta">(${esc(f.source || "")})</span></div>`;
   $("#detail-head").innerHTML =
     `<h3>${esc(d.name)}</h3>` +
     `<div class="meta">${esc(src?.label || d.source)} · ${esc(d.province)}` +
     `${d.altitude != null ? ` · ${Math.round(d.altitude)} m` : ""}</div>` +
-    `${d.day_window ? `<div class="meta">Día pluviométrico: ${esc(d.day_window)}</div>` : ""}${also}${filledNote}` +
-    `<div class="big">${total.toFixed(1)} mm</div><div class="meta">acumulado en los últimos ${d.days.length} días</div>`;
-  $("#detail").hidden = false;
-  history.replaceState(null, "", `#estacion=${encodeURIComponent(id)}`);
+    `${d.day_window ? `<div class="meta">Día pluviométrico: ${esc(d.day_window)}</div>` : ""}${also}${filledNote}${forest}` +
+    `<div class="big">${any ? `${(Math.round(sum * 10) / 10).toFixed(1)} mm` : "sin dato"}${partial ? " <small>*</small>" : ""}</div>` +
+    `<div class="meta">${esc(period)}</div>` +
+    (nDays < d.days.length ? `<div class="meta">Total de los últimos ${d.days.length} días: ${total.toFixed(1)} mm</div>` : "");
 
+  // Barras fuera del periodo elegido, en gris
+  const colors = d.days.map((x) => !inWin(x) ? OUT_OF_WINDOW
+    : x.filled_from ? stripes() : x.partial ? "#9ecae1" : "#4292c6");
+  if (!rebuild && charts.daily) {
+    charts.daily.data.datasets[0].backgroundColor = colors;
+    charts.daily.update("none");
+    return;
+  }
+  buildDetailCharts(d, colors);
+}
+
+const OUT_OF_WINDOW = "rgba(134,145,139,.35)";
+
+function buildDetailCharts(d, colors) {
   const labels = d.days.map((x) => fmtDate(x.date));
   const ink = cssVar("--ink-2"), grid = cssVar("--line");
   const scales = {
@@ -449,14 +626,14 @@ async function openDetail(id) {
     type: "bar",
     data: { labels, datasets: [{
       data: d.days.map((x) => x.mm),
-      backgroundColor: d.days.map((x) => (x.filled_from ? stripes() : x.partial ? "#9ecae1" : "#4292c6")),
+      backgroundColor: colors,
       borderRadius: 3, maxBarThickness: 14,
     }] },
     options: { ...common, plugins: { ...common.plugins, tooltip: { callbacks: {
       label: (c) => {
         const day = d.days[c.dataIndex];
         return `${fmtMm(c.raw)}${day.partial ? " (parcial)" : ""}` +
-          `${day.filled_from ? ` · dato de ${label(day.filled_from)}` : ""}`;
+          `${day.filled_from ? ` · dato de ${sourceLabel(day.filled_from)}` : ""}`;
       },
     } } } },
   });

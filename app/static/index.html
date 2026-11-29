@@ -74,6 +74,18 @@
       </section>
 
       <section>
+        <h2>Tipos de bosque</h2>
+        <label class="check"><input type="checkbox" id="forest-on"> Mostrar en el mapa</label>
+        <div id="forest-opts" hidden>
+          <select id="forest-layer" aria-label="Mapa de bosques"></select>
+          <p class="hint" id="forest-note"></p>
+          <label>Opacidad</label>
+          <input type="range" id="forest-opacity" min="0.2" max="1" step="0.05" value="0.6">
+          <p class="hint">Toca el mapa fuera de las estaciones para ver qué bosque hay en ese punto.</p>
+        </div>
+      </section>
+
+      <section>
         <h2>Donde más ha llovido</h2>
         <ol id="ranking"></ol>
       </section>
@@ -106,7 +118,10 @@
 
   <main>
     <div id="map"></div>
-    <details id="legend" class="card" open></details>
+    <div id="legends">
+      <div id="forest-key" class="card" hidden></div>
+      <details id="legend" class="card" open></details>
+    </div>
     <div id="detail" class="card" hidden>
       <button id="detail-close" aria-label="Cerrar">×</button>
       <div id="detail-head"></div>
@@ -115,7 +130,7 @@
         <div class="chart"><canvas id="chart-daily"></canvas></div>
       </figure>
       <figure>
-        <figcaption>Acumulado (mm)</figcaption>
+        <figcaption>Acumulado en 31 días (mm)</figcaption>
         <div class="chart"><canvas id="chart-cum"></canvas></div>
       </figure>
     </div>

@@ -84,6 +84,16 @@ def station_series(station_id: str, days: int = Query(MAX_WINDOW_DAYS, ge=1, le=
     return _call(api.station_series, station_id, days, to)
 
 
+@app.get("/api/forest/layers")
+def forest_layers():
+    return api.forest_layers()
+
+
+@app.get("/api/forest/info")
+def forest_info(lat: float, lon: float, layer: str | None = None):
+    return _call(api.forest_info, lat, lon, layer)
+
+
 @app.get("/api/meta")
 def meta():
     return {**api.meta(), "build": BUILD, "pid": os.getpid()}

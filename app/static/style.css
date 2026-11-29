@@ -29,7 +29,7 @@ body {
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--bg); color: var(--ink);
 }
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 
 #app { display: flex; height: 100vh; height: 100dvh; }
 #panel {
@@ -74,7 +74,9 @@ input[type=number], input[type=date] {
 #ranking .sub { display: block; color: var(--muted); font-size: 12px; }
 
 .card { position: absolute; z-index: 1000; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; }
-#legend { left: 12px; bottom: 24px; font-size: 12px; }
+#legends { position: absolute; z-index: 1000; left: 12px; bottom: 24px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#legends .card { position: static; }
+#legend, #forest-key { font-size: 12px; }
 #legend .title { font-weight: 600; margin-bottom: 4px; cursor: pointer; list-style: none; }
 #legend .title::-webkit-details-marker { display: none; }
 #legend:not([open]) .title::after { content: " · " attr(data-period); font-weight: 400; color: var(--ink-2); }
@@ -124,8 +126,19 @@ body:not(.app) .only-app { display: none !important; }
   .only-mobile { display: inline-block; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 4px 10px; }
   h1 { margin: 4px 0; }
   #detail { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 60%; }
-  #legend { bottom: auto; top: 12px; left: auto; right: 12px; max-width: calc(100% - 70px); }
+  #legends { bottom: auto; top: 12px; left: auto; right: 12px; max-width: calc(100% - 70px); align-items: flex-end; }
   #sync { bottom: 28px; }
   body.app #detail:not([hidden]) ~ #sync { display: none; }
   .leaflet-control-attribution { font-size: 10px; }
 }
+
+/* Tipos de bosque */
+#forest-layer { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); margin: 4px 0; }
+#forest-note.warn { color: #b26a00; }
+#forest-key .title { font-weight: 600; margin-bottom: 4px; }
+#forest-key .item { display: flex; align-items: center; gap: 6px; line-height: 18px; }
+#forest-key .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgb(0 0 0 / .25); flex: none; }
+#forest-key img { display: block; max-width: 220px; max-height: 240px; overflow: auto; background: #fff; border-radius: 4px; }
+#detail-head .forest { margin-top: 4px; font-size: 13px; }
+.leaflet-popup-content { font-size: 13px; margin: 8px 12px; }
+.leaflet-popup-content small { color: #666; }

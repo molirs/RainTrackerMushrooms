@@ -181,6 +181,10 @@ def _route(method: str, path: str, q: dict):
         return api.sources()
     if path == "/api/provinces":
         return ("application/geo+json", api.provinces_geojson())
+    if path == "/api/forest/layers":
+        return api.forest_layers()
+    if path == "/api/forest/info":
+        return api.forest_info(_q(q, "lat", float), _q(q, "lon", float), _q(q, "layer"))
     if path == "/api/stations":
         return api.stations(_q(q, "provinces"), _q(q, "sources"), _q(q, "alt_min", float), _q(q, "alt_max", float),
                             _q(q, "estimated", bool, False), _q(q, "duplicates", bool, False))

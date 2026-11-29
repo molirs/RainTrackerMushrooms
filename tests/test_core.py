@@ -210,3 +210,15 @@ def test_mobile_routes(tmp_path):
     assert mobile.handle("GET", "/api/stations/nope/series", "")[0] == 404
     assert mobile.handle("GET", "/api/nope", "")[0] == 404
     assert mobile.handle("GET", "/api/provinces", "")[1] == "application/geo+json"
+
+
+def test_forest_parsing():
+    from app.forest import _clean, _fields_from_xml, _first_layer
+    caps = (b'<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Capability><Layer><Name>root</Name>'
+            b'<Layer><Name>MFE</Name></Layer></Layer></Capability></WMS_Capabilities>')
+    assert _first_layer(caps) == "MFE"
+    assert _first_layer(b'<ServiceExceptionReport><ServiceException>x</ServiceException></ServiceExceptionReport>') is None
+    esri = b'<FeatureInfoResponse><FIELDS OBJECTID="7" FORARBOL="Hayedos" SP1="Fagus sylvatica"/></FeatureInfoResponse>'
+    assert _clean(_fields_from_xml(esri)) == {"FORARBOL": "Hayedos", "SP1": "Fagus sylvatica"}
+    ign = {"id_polygon": "x", "codiige": 313, "codiige_valor": "Bosque mixto", "iberpix_valor": "Arbolado"}
+    assert _clean(ign) == {"codiige_valor": "Bosque mixto"}

@@ -7,7 +7,7 @@ y cuándo ha llovido lo suficiente para que salgan setas.
 ## Funcionalidad
 
 - Mapa interactivo (Leaflet + OpenStreetMap) con cada estación como un círculo coloreado según los mm.
-- Escala de color de lluvia (0 mm gris → azules → morado para >100 mm), con leyenda.
+- Escala de color de lluvia (0 mm gris → azules → morado 100–150 mm → rojo >150 mm), con leyenda.
 - Filtros:
   - Rango de días: acumulado de los últimos N días (1–31) o un intervalo de fechas concreto.
   - "Cuándo llovió": ver un día concreto y animar día a día con un slider (play/pausa).
@@ -18,6 +18,11 @@ y cuándo ha llovido lo suficiente para que salgan setas.
   y línea de acumulado.
 - Capa opcional de lluvia estimada en rejilla (Open-Meteo) para rellenar zonas de monte sin estaciones.
   Debe distinguirse visualmente de los datos medidos.
+- Capa opcional de tipos de bosque (WMS oficiales, `app/forest.py`): Mapa Forestal de España del MITECO
+  (especies) y, si no responde, Ocupación del suelo del IGN (frondosas/coníferas/mixto). Solo se pintan
+  los bosques (el navegador filtra los colores del WMS), con leyenda propia encima de la de lluvia. Al tocar el mapa
+  o abrir una estación se consulta qué bosque hay ahí.
+- La cifra grande de la ficha de estación es la del mismo periodo que el tooltip y el color del círculo.
 
 ## Fuentes de datos (una por módulo `collectors/`)
 
