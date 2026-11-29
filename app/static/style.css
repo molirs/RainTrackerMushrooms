@@ -136,7 +136,8 @@ body:not(.app) .only-app { display: none !important; }
 #forest-layer { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); margin: 4px 0; }
 #forest-note.warn { color: #b26a00; }
 #forest-key .title { font-weight: 600; margin-bottom: 4px; }
-#forest-key .item { display: flex; align-items: center; gap: 6px; line-height: 18px; }
+#forest-key .item { display: flex; align-items: center; gap: 6px; line-height: 18px; margin: 2px 0; color: var(--ink); cursor: pointer; }
+#forest-key .item input { margin: 0; accent-color: var(--accent); }
 #forest-key .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgb(0 0 0 / .25); flex: none; }
 #forest-key img { display: block; max-width: 220px; max-height: 240px; overflow: auto; background: #fff; border-radius: 4px; }
 #detail-head .forest { margin-top: 4px; font-size: 13px; }

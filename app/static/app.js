@@ -28,7 +28,7 @@ const state = {
   mode: "acc", range: "last", days: 7, from: null, to: null, dayIdx: 0,
   provinces: new Set(), sources: new Set(), altMin: null, altMax: null,
   threshold: 0, showGrid: true, playing: null,
-  forestOn: false, forestId: null, forestOpacity: 0.6,
+  forestOn: false, forestId: null, forestOpacity: 0.6, forestHidden: new Set(),  // clases desmarcadas
 };
 const data = { dates: [], series: {}, partial: {}, filled: {}, stations: [], byId: {}, sources: [] };
 const layers = {}; // station_id -> capa Leaflet
@@ -342,11 +342,27 @@ const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const FilteredWMS = L.TileLayer.WMS.extend({
   initialize(url, options) {
     L.TileLayer.WMS.prototype.initialize.call(this, url, options);
-    this._lut = new Map();
-    for (const c of options.classes) {
-      const rgb = hexRgb(c.color);
-      for (const m of c.match) { const [r, g, b] = hexRgb(m); this._lut.set((r << 16) | (g << 8) | b, rgb); }
+    this._lut = new Map();  // color del WMS -> índice de clase
+    this._rgb = options.classes.map((c) => hexRgb(c.color));
+    options.classes.forEach((c, k) => c.match.forEach((m) => {
+      const [r, g, b] = hexRgb(m); this._lut.set((r << 16) | (g << 8) | b, k);
+    }));
+    this._enabled = options.enabled;  // Set de índices de clase visibles
+  },
+  setEnabled(enabled) {  // repinta las teselas ya cargadas sin volver a pedirlas
+    this._enabled = enabled;
+    for (const t of Object.values(this._tiles)) if (t.el._orig) this._paint(t.el);
+  },
+  _paint(canvas) {
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    const im = new ImageData(new Uint8ClampedArray(canvas._orig), canvas.width, canvas.height), px = im.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const k = px[i + 3] === 255 ? this._lut.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]) : undefined;
+      if (k !== undefined && this._enabled.has(k)) {
+        const to = this._rgb[k]; px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2];
+      } else px[i + 3] = 0;
     }
+    g.putImageData(im, 0, 0);
   },
   createTile(coords, done) {
     const size = this.getTileSize();
@@ -357,12 +373,8 @@ const FilteredWMS = L.TileLayer.WMS.extend({
     img.onload = () => {
       const g = canvas.getContext("2d", { willReadFrequently: true });
       g.drawImage(img, 0, 0, size.x, size.y);
-      const im = g.getImageData(0, 0, size.x, size.y), px = im.data;
-      for (let i = 0; i < px.length; i += 4) {
-        const to = px[i + 3] === 255 && this._lut.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]);
-        if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } else px[i + 3] = 0;
-      }
-      g.putImageData(im, 0, 0);
+      canvas._orig = g.getImageData(0, 0, size.x, size.y).data;  // original, para repintar al cambiar filtros
+      this._paint(canvas);
       done(null, canvas);
     };
     img.onerror = (e) => done(e, canvas);
@@ -395,15 +407,23 @@ function updateForestLayer() {
     layers: cfg.layer, styles: "", format: "image/png", transparent: true, version: cfg.version,
     pane: "forest", opacity: state.forestOpacity, attribution: cfg.attribution, maxZoom: 17,
   };
-  forestLayer = (cfg.classes ? new FilteredWMS(cfg.url, { ...opts, classes: cfg.classes })
+  const enabled = () => new Set((cfg.classes || []).map((c, k) => k).filter((k) => !state.forestHidden.has(cfg.classes[k].label)));
+  forestLayer = (cfg.classes ? new FilteredWMS(cfg.url, { ...opts, classes: cfg.classes, enabled: enabled() })
     : L.tileLayer.wms(cfg.url, opts)).addTo(map);
 
   // Leyenda simplificada encima de la de lluvia
   key.innerHTML = `<div class="title">Bosques</div>` + (cfg.classes
-    ? cfg.classes.map((c) => `<div class="item" title="${esc(c.hint)}"><span class="sw" style="background:${c.color}"></span>${esc(c.label)}</div>`).join("")
+    ? cfg.classes.map((c) => `<label class="item" title="${esc(c.hint)}"><input type="checkbox" data-forest="${esc(c.label)}"` +
+      `${state.forestHidden.has(c.label) ? "" : " checked"}><span class="sw" style="background:${c.color}"></span>${esc(c.label)}</label>`).join("")
     : `<img alt="Leyenda del mapa de bosques" src="${esc(cfg.legend ||
       `${cfg.url}?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=${cfg.version}&FORMAT=image/png&LAYER=${encodeURIComponent(cfg.layer)}`)}">`);
   key.hidden = false;
+  key.onchange = (e) => {  // marcar/desmarcar cada tipo de bosque, en cualquier combinación
+    const label = e.target.dataset.forest;
+    if (!label) return;
+    e.target.checked ? state.forestHidden.delete(label) : state.forestHidden.add(label);
+    forestLayer?.setEnabled?.(enabled());
+  };
 }
 
 function forestInfo(lat, lon) {
